@@ -9,6 +9,26 @@
 
 local organize_script = (os.getenv("HOME") or "") .. "/.config/rex/organize.py"
 
+local function format_exec_error(label, r, err, timeout_s)
+  if r == nil then
+    return label .. " failed to start: " .. tostring(err)
+  end
+  local detail = (r.stderr and r.stderr ~= "" and r.stderr)
+    or (r.stdout and r.stdout ~= "" and r.stdout)
+    or nil
+  if detail then
+    return label .. " failed: " .. detail
+  end
+  if r.timed_out then
+    return label .. " timed out after " .. tostring(timeout_s) .. "s"
+  end
+  local code = r.code or r.exit_code or r.status
+  if code ~= nil then
+    return label .. " failed (exit " .. tostring(code) .. ", no output - likely timed out after " .. tostring(timeout_s) .. "s)"
+  end
+  return label .. " timed out after " .. tostring(timeout_s) .. "s"
+end
+
 rex.action{
   name        = "organize_sidebar",
   title       = "Neatstack: Organize Sidebar…",
@@ -16,12 +36,14 @@ rex.action{
   category    = "Workspace",
   keywords    = "neatstack tidy rename sort spaces tabs cleanup ai",
   run = function(ctx, args)
+    local plan_timeout = 60
     local r, err = rex.exec(
       { "/usr/bin/python3", organize_script, "plan", "--save" },
-      { timeout = 25 }
+      { timeout = plan_timeout }
     )
-    if r == nil then error("organize_sidebar failed to start: " .. tostring(err), 0) end
-    if not r.ok then error("organize_sidebar failed: " .. (r.stderr ~= "" and r.stderr or r.stdout), 0) end
+    if r == nil or not r.ok then
+      error(format_exec_error("organize_sidebar", r, err, plan_timeout), 0)
+    end
 
     local plan, derr = rex.json.decode(r.stdout)
     if plan == nil then error("invalid plan JSON: " .. tostring(derr), 0) end
@@ -60,6 +82,7 @@ rex.action{
       return { cancelled = why or "empty" }
     end
 
+    local apply_timeout = 30
     local ar, aerr = rex.exec(
       {
         "/usr/bin/python3",
@@ -68,10 +91,11 @@ rex.action{
         "--plan", plan.plan_path,
         "--select", table.concat(chosen, ","),
       },
-      { timeout = 20 }
+      { timeout = apply_timeout }
     )
-    if ar == nil then error("apply failed to start: " .. tostring(aerr), 0) end
-    if not ar.ok then error("apply failed: " .. (ar.stderr ~= "" and ar.stderr or ar.stdout), 0) end
+    if ar == nil or not ar.ok then
+      error(format_exec_error("apply", ar, aerr, apply_timeout), 0)
+    end
 
     return rex.json.decode(ar.stdout) or { applied = #chosen }
   end,

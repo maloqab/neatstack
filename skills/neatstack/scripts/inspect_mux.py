@@ -8,6 +8,7 @@ running processes, working directories, and cleaned terminal screen tails.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -37,7 +38,8 @@ NOISE_LINE_PATTERNS = [
 def run_cmd(cmd: list[str], *, timeout: int = 10) -> str:
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or f"exit {proc.returncode}: {' '.join(cmd)}")
+        detail = proc.stderr.strip() or proc.stdout.strip()
+        raise RuntimeError(detail or f"exit {proc.returncode}: {' '.join(cmd)}")
     return proc.stdout
 
 
@@ -64,71 +66,89 @@ def clean_lines(raw: str, max_lines: int = 36) -> list[str]:
     return out[:10] + ["[...]"] + out[-(max_lines - 10) :]
 
 
+def _inspect_rex_block(base: list[str], sid: str, blk: dict[str, Any]) -> dict[str, Any]:
+    bid = blk["block_id"]
+    proc_info: dict[str, Any] = {}
+    status_info: dict[str, Any] = {}
+    title_info: dict[str, Any] = {}
+    lines: list[str] = []
+    for key, method in (("proc", "process"), ("status", "program_status"), ("title", "title")):
+        try:
+            val = json.loads(run_cmd(base + ["block", "call", "-s", sid, "-b", bid, method], timeout=5))
+            if key == "proc":
+                proc_info = val
+            elif key == "status":
+                status_info = val
+            else:
+                title_info = val
+        except Exception:
+            pass
+    try:
+        lines = clean_lines(run_cmd(base + ["capture", "-s", sid, "-b", bid, "--trim"], timeout=5))
+    except Exception:
+        pass
+
+    fg = proc_info.get("foreground") or {}
+    records = status_info.get("records") or []
+    latest = records[-1] if records else {}
+    return {
+        "id": bid,
+        "program": fg.get("name") or blk.get("label") or "",
+        "cwd": fg.get("cwd") or "",
+        "title": (title_info.get("title") or "").strip(),
+        "status": {
+            "state": latest.get("state") or "",
+            "msg": (latest.get("msg") or "")[:200],
+        },
+        "screen_lines": lines,
+    }
+
+
 def inspect_rex(host: str | None) -> dict[str, Any]:
     base = ["rex"] + (["-S", host] if host else [])
     ls_out = json.loads(run_cmd(base + ["ls", "--json"]))
-    spaces: list[dict[str, Any]] = []
+    raw_sessions = ls_out.get("sessions", [])
 
-    for sess in ls_out.get("sessions", []):
-        sid = sess["session_id"]
-        view = json.loads(run_cmd(base + ["session", "inspect", sid, "--json"]))
-        tabs: list[dict[str, Any]] = []
-
-        for win in view.get("windows", []):
-            wid = win["window_id"]
-            wlabel = win.get("label", "")
-            panes: list[dict[str, Any]] = []
-
-            for layer in win.get("layers", []):
-                for blk in layer.get("blocks", []):
-                    bid = blk["block_id"]
-                    proc_info: dict[str, Any] = {}
-                    status_info: dict[str, Any] = {}
-                    title_info: dict[str, Any] = {}
-                    lines: list[str] = []
-                    for key, method in (("proc", "process"), ("status", "program_status"), ("title", "title")):
-                        try:
-                            val = json.loads(run_cmd(base + ["block", "call", "-s", sid, "-b", bid, method], timeout=5))
-                            if key == "proc":
-                                proc_info = val
-                            elif key == "status":
-                                status_info = val
-                            else:
-                                title_info = val
-                        except Exception:
-                            pass
-                    try:
-                        lines = clean_lines(run_cmd(base + ["capture", "-s", sid, "-b", bid, "--trim"], timeout=5))
-                    except Exception:
-                        pass
-
-                    fg = proc_info.get("foreground") or {}
-                    records = status_info.get("records") or []
-                    latest = records[-1] if records else {}
-                    panes.append(
-                        {
-                            "id": bid,
-                            "program": fg.get("name") or blk.get("label") or "",
-                            "cwd": fg.get("cwd") or "",
-                            "title": (title_info.get("title") or "").strip(),
-                            "status": {
-                                "state": latest.get("state") or "",
-                                "msg": (latest.get("msg") or "")[:200],
-                            },
-                            "screen_lines": lines,
-                        }
-                    )
-
-            tabs.append(
-                {
-                    "id": wid,
-                    "label": wlabel,
-                    "is_default_label": is_default_label(wlabel),
-                    "panes": panes,
-                }
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        view_futs = {
+            sess["session_id"]: pool.submit(
+                lambda sid=sess["session_id"]: json.loads(run_cmd(base + ["session", "inspect", sid, "--json"]))
             )
+            for sess in raw_sessions
+        }
+        views = {sid: fut.result() for sid, fut in view_futs.items()}
 
-        spaces.append({"id": sid, "label": sess.get("label", ""), "tabs": tabs})
+        block_futs: dict[tuple[str, str, str], concurrent.futures.Future[dict[str, Any]]] = {}
+        for sess in raw_sessions:
+            sid = sess["session_id"]
+            for win in views[sid].get("windows", []):
+                wid = win["window_id"]
+                for layer in win.get("layers", []):
+                    for blk in layer.get("blocks", []):
+                        bid = blk["block_id"]
+                        block_futs[(sid, wid, bid)] = pool.submit(_inspect_rex_block, base, sid, blk)
+
+        spaces: list[dict[str, Any]] = []
+        for sess in raw_sessions:
+            sid = sess["session_id"]
+            tabs: list[dict[str, Any]] = []
+            for win in views[sid].get("windows", []):
+                wid = win["window_id"]
+                wlabel = win.get("label", "")
+                panes = [
+                    block_futs[(sid, wid, blk["block_id"])].result()
+                    for layer in win.get("layers", [])
+                    for blk in layer.get("blocks", [])
+                ]
+                tabs.append(
+                    {
+                        "id": wid,
+                        "label": wlabel,
+                        "is_default_label": is_default_label(wlabel),
+                        "panes": panes,
+                    }
+                )
+            spaces.append({"id": sid, "label": sess.get("label", ""), "tabs": tabs})
 
     return {"mux": "rex", "host": host or "local", "spaces": spaces}
 
