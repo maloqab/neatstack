@@ -41,20 +41,22 @@ If the user uses a multiplexer not covered by `inspect_mux.py`, gather the same 
 
 Apply these rules strictly:
 
-1. **Preserve intentional names.** Only propose a rename when the current label is empty or a default/generic placeholder:
+1. **Preserve intentional names.** Only propose a rename when the current label is empty, a default placeholder, or a raw lowercase/slug name:
    - Rex defaults: `Window <hex>` (e.g. `Window 4466161e`), `shell`, `zsh`, `bash`, `fish`
    - Herdr defaults: numeric tab labels (`1`, `2`), bare folder names when a specific task is active, `Tab N`, `shell`
    - tmux defaults: `zsh`, `bash`, `fish`, `sh`, `node`, `python`, `claude`, `codex`
-   - Only overwrite an existing custom name if the user explicitly asks (e.g. "rename everything").
+   - Lowercase slugs with no spaces (e.g. `my-app-research`, `api_worker`) should be cleaned into proper Title Case unless the user prefers slugs.
+   - Only overwrite an existing human-written Title Case name if the user explicitly asks (e.g. "rename everything").
 2. **Skip fresh/empty tabs.** If a tab only shows a shell prompt or a freshly started agent welcome banner with no actual user request or work yet, do **not** invent a name and do **not** move it. Mark it as `Skip (idle/empty)`.
 3. **Write crisp, scannable names.**
-   - 2 to 4 short words describing the concrete task or project (e.g. `Auth Redirect Fix`, `Billing API Tests`, `Docs Refresh`).
-   - Match the capitalization style of the user's existing custom labels (Title Case or kebab-case). Keep under ~28 characters so labels don't truncate in narrow sidebars.
+   - Always use **Title Case with normal spaces**, 2 to 4 short words describing the concrete task or project (e.g. `Auth Redirect Fix`, `Billing API Tests`, `Docs Refresh`). Preserve standard acronyms (`API`, `UI`, `CLI`, `MCP`, `PR`, `VM`, `iOS`, `macOS`).
+   - Never emit lowercase, kebab-case, or snake_case titles unless the user explicitly asks for that style. Keep under ~28 characters so labels do not truncate in narrow sidebars.
    - Avoid generic names like `claude`, `agent`, `session`, `work`, or `terminal`.
-4. **Group into clean spaces/sessions.**
-   - Prefer **existing spaces** first whenever a tab clearly belongs to one.
-   - Only propose a **new space** when a tab clearly does not belong in its current domain-specific space (for example, unrelated work sitting inside a dedicated project space) or when 2+ tabs share a distinct project/workstream.
-   - Aim for a small, durable set of spaces (typically 3–6) grouped by project, repo, or workstream — never one space per single tab.
+4. **Route spaces conservatively.**
+   - Prefer **existing spaces** first and respect custom user spaces.
+   - Only propose moving a tab when its **primary project or domain** unmistakably belongs in another space.
+   - Never move a tab because of incidental tool or keyword mentions (for example, mentioning MCP, Figma, GitHub, CSS, or VMs inside a feature task does not make it an infra/tooling tab). When uncertain, keep the tab in its current space.
+   - Only propose a **new space** when 2+ tabs clearly share a distinct project/workstream not covered by existing spaces. Aim for a small, durable set of spaces (typically 3–6), never one space per tab.
    - If the user provides their own preferred spaces or rules in the prompt, follow theirs.
 
 ### 3. Preview before mutating (unless told to auto-apply)

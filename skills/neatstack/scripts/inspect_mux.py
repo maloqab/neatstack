@@ -24,6 +24,9 @@ DEFAULT_LABEL_PATTERNS = [
     re.compile(r"^\d+$"),
 ]
 
+# Raw lowercase slug/kebab/snake or single unspaced lowercase names (e.g. "my-repo-session")
+SLUG_LABEL_RE = re.compile(r"^[a-z0-9]+(?:[-_./][a-z0-9]+)+$|^[a-z][a-z0-9]{2,}$")
+
 NOISE_LINE_PATTERNS = [
     re.compile(r"^[─━═\-_•·\s]{4,}$"),
     re.compile(r"^[▄▀█▌▐░▒▓\s]{3,}"),
@@ -47,7 +50,11 @@ def is_default_label(label: str | None) -> bool:
     s = (label or "").strip()
     if not s:
         return True
-    return any(p.match(s) for p in DEFAULT_LABEL_PATTERNS)
+    if any(p.match(s) for p in DEFAULT_LABEL_PATTERNS):
+        return True
+    if s == s.lower() and SLUG_LABEL_RE.match(s):
+        return True
+    return False
 
 
 def clean_lines(raw: str, max_lines: int = 36) -> list[str]:

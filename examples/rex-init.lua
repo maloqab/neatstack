@@ -36,7 +36,7 @@ rex.action{
   category    = "Workspace",
   keywords    = "neatstack tidy rename sort spaces tabs cleanup ai",
   run = function(ctx, args)
-    local plan_timeout = 60
+    local plan_timeout = 28
     local r, err = rex.exec(
       { "/usr/bin/python3", organize_script, "plan", "--save" },
       { timeout = plan_timeout }
